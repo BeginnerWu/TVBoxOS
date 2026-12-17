@@ -1,0 +1,117 @@
+name: Build APK
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  GRADLE_OPTS: -Xmx2048m -Dorg.gradle.daemon=false
+jobs:
+  build:
+    # 不要用 ubuntu-latest：2026 年起它已指向 Ubuntu 26.04，
+    # 而 actions/python-versions 只为 20.04/22.04/24.04 提供 Python 3.8 的预编译包，
+    # 会导致 actions/setup-python 直接失败（Chaquopy 12.0.1 又强制要求 Python 3.8）。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+
+      # setup-python 只保证 `python` 是 3.8，ubuntu-24.04 上的 `python3` 仍然指向系统的 3.12。
+      # pyramid 模块里写的是 buildPython("python3")，而 Chaquopy 12.0.1 只认 3.8，
+      # 所以这里把 python3 显式指到 3.8。
+      - name: Make python3 point to 3.8
+        run: |
+          mkdir -p "$HOME/py38/bin"
+          ln -sf "$(command -v python)" "$HOME/py38/bin/python3"
+          ln -sf "$(command -v python)" "$HOME/py38/bin/python"
+          echo "$HOME/py38/bin" >> "$GITHUB_PATH"
+          echo "python3 -> $("$HOME/py38/bin/python3" --version 2>&1)"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      # ubuntu-24.04 镜像自带的 SDK 只有 platform 34~37 / build-tools 34~37，
+      # 而本项目需要 compileSdk 33 和 buildToolsVersion 30.0.3（pyramid 模块里写死的），
+      # 不预装的话 AGP 会自己去下，缺 license 时直接失败。
+      - name: Install SDK components
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager --install "platforms;android-33" "build-tools;30.0.3" "platform-tools"
+          sdkmanager --list_installed
+
+      - name: Create local.properties
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      # 主产物：java flavor，不依赖 Chaquopy，构建链最短最稳。
+      - name: Build Java APK
+        run: |
+          set -o pipefail
+          ./gradlew assembleJavaDebug --stacktrace --no-daemon 2>&1 | tee gradle-java.log
+
+      # 附加产物：python flavor，内置 CPython 运行时（供 Python 写的插件源使用）。
+      # 这一步不阻塞整个流水线，失败也会保留 java 版的 APK。
+      - name: Build Python APK (optional)
+        id: pybuild
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          ./gradlew assemblePythonDebug --stacktrace --no-daemon 2>&1 | tee gradle-python.log
+
+      # 把 Gradle 真正的错误段落（含子进程 stderr）打到 annotation 里，
+      # 运行页面的 Summary 上直接能看到原因，不用翻几千行日志。
+      - name: Report Python build error
+        if: steps.pybuild.outcome == 'failure'
+        run: |
+          LINE=$(grep -n "FAILURE: Build failed" gradle-python.log | head -1 | cut -d: -f1)
+          if [ -n "$LINE" ]; then START=$((LINE - 60)); else START=1; fi
+          [ "$START" -lt 1 ] && START=1
+          echo "===== 失败前 60 行 ====="
+          sed -n "${START},$((START + 110))p" gradle-python.log
+          MSG=$(sed -n "${START},$((START + 110))p" gradle-python.log | head -c 4000 | sed -e 's/%/%25/g' -e ':a;N;$!ba;s/\n/%0A/g')
+          echo "::warning title=Python%20flavor%20failed%20(java%20APK%20still%20available)::$MSG"
+
+      - name: List generated APKs
+        run: |
+          find app/build/outputs/apk -name "*.apk" -type f -printf "%p  %k KB\n" || true
+          if [ -z "$(find app/build/outputs/apk -name '*.apk' -type f)" ]; then
+             echo "::error::No APK files found!"
+             exit 1
+          fi
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: TVBox-debug-apks
+          path: app/build/outputs/apk/**/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            gradle-java.log
+            gradle-python.log
+          retention-days: 3
+          if-no-files-found: warn
