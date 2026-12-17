@@ -114,11 +114,20 @@ jobs:
              exit 1
           fi
 
-      - name: Upload APKs
+      - name: Upload debug APKs
         uses: actions/upload-artifact@v7
         with:
           name: TVBox-debug-apks
-          path: app/build/outputs/apk/**/*.apk
+          path: app/build/outputs/apk/**/debug/*.apk
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload signed release APKs
+        if: env.HAS_RELEASE_SIGNING == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: TVBox-release-apks
+          path: app/build/outputs/apk/**/release/*.apk
           retention-days: 7
           if-no-files-found: error
 
