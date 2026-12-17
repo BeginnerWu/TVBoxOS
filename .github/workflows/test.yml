@@ -84,6 +84,17 @@ jobs:
           set -o pipefail
           ./gradlew assembleJavaRelease --stacktrace --no-daemon 2>&1 | tee gradle-java-release.log
 
+      - name: Build signed Python Release APK
+        if: env.HAS_RELEASE_SIGNING == 'true'
+        env:
+          SIGNING_STORE_FILE: ${{ runner.temp }}/release.jks
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -o pipefail
+          ./gradlew assemblePythonRelease --stacktrace --no-daemon 2>&1 | tee gradle-python-release.log
+
       # 附加产物：python flavor，内置 CPython 运行时（供 Python 写的插件源使用）。
       # 这一步不阻塞整个流水线，失败也会保留 java 版的 APK。
       - name: Build Python APK (optional)
@@ -140,5 +151,6 @@ jobs:
             gradle-java.log
             gradle-java-release.log
             gradle-python.log
+            gradle-python-release.log
           retention-days: 3
           if-no-files-found: warn
