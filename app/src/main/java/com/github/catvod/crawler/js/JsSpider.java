@@ -165,6 +165,9 @@ public class JsSpider extends Spider {
         } catch (ExecutionException e) {
             LOG.i("Executor 提交或等待失败" + e);
             return null;
+        } catch (Exception e) {
+            LOG.i("JS 调用失败: " + func + " " + e);
+            return null;
         }
     }
 
