@@ -3,6 +3,14 @@ plugins {
     id 'com.chaquo.python'
 }
 
+// Prefer an explicit override, then the original Windows Python 3.8 path,
+// otherwise use python3 (CI points it to the setup-python 3.8 interpreter).
+def buildPythonExecutable = System.getenv("TVBOX_BUILD_PYTHON")
+if (!buildPythonExecutable) {
+    def localPython = new File("D:/Programs/Python/Python38/python.exe")
+    buildPythonExecutable = localPython.exists() ? localPython.absolutePath : "python3"
+}
+
 android {
     compileSdk 33
 
@@ -10,7 +18,7 @@ android {
         minSdkVersion 19
         targetSdkVersion 28
         python {
-            buildPython("D:/Programs/Python/Python38/python.exe")
+            buildPython(buildPythonExecutable)
             pip {
                 install "lxml"
                 install "ujson"
