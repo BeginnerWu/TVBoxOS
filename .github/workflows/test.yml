@@ -62,11 +62,12 @@ jobs:
       - name: Create local.properties
         run: echo "sdk.dir=$ANDROID_HOME" > local.properties
 
+      # 已取消 debug 构建，只保留正式签名 release 构建。
       # 主产物：java flavor，不依赖 Chaquopy，构建链最短最稳。
-      - name: Build Java APK
-        run: |
-          set -o pipefail
-          ./gradlew assembleJavaDebug --stacktrace --no-daemon 2>&1 | tee gradle-java.log
+      # - name: Build Java APK
+      #   run: |
+      #     set -o pipefail
+      #     ./gradlew assembleJavaDebug --stacktrace --no-daemon 2>&1 | tee gradle-java.log
 
       - name: Decode release keystore
         if: env.HAS_RELEASE_SIGNING == 'true'
@@ -95,27 +96,28 @@ jobs:
           set -o pipefail
           ./gradlew assemblePythonRelease --stacktrace --no-daemon 2>&1 | tee gradle-python-release.log
 
-      # 附加产物：python flavor，内置 CPython 运行时（供 Python 写的插件源使用）。
-      # 这一步不阻塞整个流水线，失败也会保留 java 版的 APK。
-      - name: Build Python APK (optional)
-        id: pybuild
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          ./gradlew assemblePythonDebug --stacktrace --no-daemon 2>&1 | tee gradle-python.log
-
-      # 把 Gradle 真正的错误段落（含子进程 stderr）打到 annotation 里，
-      # 运行页面的 Summary 上直接能看到原因，不用翻几千行日志。
-      - name: Report Python build error
-        if: steps.pybuild.outcome == 'failure'
-        run: |
-          LINE=$(grep -n "FAILURE: Build failed" gradle-python.log | head -1 | cut -d: -f1)
-          if [ -n "$LINE" ]; then START=$((LINE - 60)); else START=1; fi
-          [ "$START" -lt 1 ] && START=1
-          echo "===== 失败前 60 行 ====="
-          sed -n "${START},$((START + 110))p" gradle-python.log
-          MSG=$(sed -n "${START},$((START + 110))p" gradle-python.log | head -c 4000 | sed -e 's/%/%25/g' -e ':a;N;$!ba;s/\n/%0A/g')
-          echo "::warning title=Python%20flavor%20failed%20(java%20APK%20still%20available)::$MSG"
+      # 已取消 debug 构建，以下 Python debug 构建及错误上报步骤一并注释。
+      # # 附加产物：python flavor，内置 CPython 运行时（供 Python 写的插件源使用）。
+      # # 这一步不阻塞整个流水线，失败也会保留 java 版的 APK。
+      # - name: Build Python APK (optional)
+      #   id: pybuild
+      #   continue-on-error: true
+      #   run: |
+      #     set -o pipefail
+      #     ./gradlew assemblePythonDebug --stacktrace --no-daemon 2>&1 | tee gradle-python.log
+      #
+      # # 把 Gradle 真正的错误段落（含子进程 stderr）打到 annotation 里，
+      # # 运行页面的 Summary 上直接能看到原因，不用翻几千行日志。
+      # - name: Report Python build error
+      #   if: steps.pybuild.outcome == 'failure'
+      #   run: |
+      #     LINE=$(grep -n "FAILURE: Build failed" gradle-python.log | head -1 | cut -d: -f1)
+      #     if [ -n "$LINE" ]; then START=$((LINE - 60)); else START=1; fi
+      #     [ "$START" -lt 1 ] && START=1
+      #     echo "===== 失败前 60 行 ====="
+      #     sed -n "${START},$((START + 110))p" gradle-python.log
+      #     MSG=$(sed -n "${START},$((START + 110))p" gradle-python.log | head -c 4000 | sed -e 's/%/%25/g' -e ':a;N;$!ba;s/\n/%0A/g')
+      #     echo "::warning title=Python%20flavor%20failed%20(java%20APK%20still%20available)::$MSG"
 
       - name: List generated APKs
         run: |
@@ -125,13 +127,14 @@ jobs:
              exit 1
           fi
 
-      - name: Upload debug APKs
-        uses: actions/upload-artifact@v7
-        with:
-          name: TVBox-debug-apks
-          path: app/build/outputs/apk/**/debug/*.apk
-          retention-days: 7
-          if-no-files-found: error
+      # 已取消 debug 构建，不再上传 debug 包。
+      # - name: Upload debug APKs
+      #   uses: actions/upload-artifact@v7
+      #   with:
+      #     name: TVBox-debug-apks
+      #     path: app/build/outputs/apk/**/debug/*.apk
+      #     retention-days: 7
+      #     if-no-files-found: error
 
       - name: Upload signed release APKs
         if: env.HAS_RELEASE_SIGNING == 'true'
@@ -148,9 +151,7 @@ jobs:
         with:
           name: build-logs
           path: |
-            gradle-java.log
             gradle-java-release.log
-            gradle-python.log
             gradle-python-release.log
           retention-days: 3
           if-no-files-found: warn
